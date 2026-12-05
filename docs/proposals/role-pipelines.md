@@ -7,6 +7,9 @@ and not a line I can point at, it says so.
 **The short answer on Sova changes: none are required.** In the deployment described below, the
 whole pipeline can be an extension. Section 8 lists what would make it better.
 
+How this plan was reached, what was checked, and what a later session needs access to:
+[role-pipelines-handoff.md](role-pipelines-handoff.md).
+
 ## 1. The goal
 
 Three kinds of people submit work, and all of it can reach production through one automation, with
@@ -315,11 +318,19 @@ end. Phase 4 depends on 4.3 being solid.
 
 1. **How do chats on the master get the repository's context files and skills?** Sova loads them
    from a chat's folder, and the code is not on the master. Whatever supplies them today decides how
-   a trial runs with an edited context file, which is the most common harness variant.
+   a trial runs with an edited context file, which is the most common harness variant. Sova's own
+   remote targets (`pi-config/extensions/remote/`) do not load the far `AGENTS.md` at all; if the
+   company extension is the same, the pipeline supplies context itself, as a recorded input.
 2. **Can the code node give a fresh, isolated workspace on request?** Trials and "take over" both
-   need one at a named checkpoint, and several at once.
+   need one at a named checkpoint, and several at once. A container on the code node, reached as a
+   remote target of its own, is one candidate.
 3. **Which running resources hold state that matters?** Section 4.3 assumes most can be rebuilt
    from commands. Each one that cannot needs a save and restore.
 4. **How close is close enough?** The route stage decides whether a product manager's request can
    run unattended. That threshold is a product decision and should start strict.
-5. **Sandbox.** I did not check which sandbox state a chat started by a key gets.
+5. **Worker backends.** In a session on one of Sova's remote targets every worker must be a pi
+   worker; other backends are refused. If the company extension shares that rule, a team member's
+   `backend` in 4.1 is limited to it.
+6. **Sandbox.** A chat with no sandbox entry starts as "Subagents only" as Sova ships, and the
+   sandbox is not enforced on a remote target (`§chat.sandbox`). What a chat started by a key gets
+   on the master was not checked.
