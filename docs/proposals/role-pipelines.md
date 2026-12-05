@@ -25,7 +25,28 @@ needs three things from the system:
 
 All three roles use Sova's own screens and see results there.
 
-## 2. Terms
+## 2. The deployment this plan assumes
+
+- **A master Sova on a dedicated node** runs every chat. Tools are proxied to cloud instances that
+  hold the real resources (REPLs, containers). Session data is on a shared disk mounted everywhere.
+- **Each person runs a local Sova** as their screen. A new session is created on the master over
+  the mesh and looks local.
+- **Everyone may see everything.** The network is private to the company, so this plan adds no
+  permissions of its own.
+- **Changes to Sova live in a fork for now**, and should be small and off unless configured.
+
+What follows from that:
+
+- **The pipeline's engine runs on the master.** An extension's key opens its own host's main
+  listener only; the peer listener never reads it (`§app.extensions/backend-key`). The chats it
+  drives are on the master, so that is where it must be.
+- **Each person's Sova carries a second, thin copy of the extension** for the screens. Its local
+  program reads run records straight from the shared disk and sends actions to the engine on the
+  master. An extension's manifest allows only a loopback backend, so the local program is the relay.
+- **Trials need isolated cloud workspaces.** A trial's isolation is a fresh workspace at a recorded
+  commit. The existing extension that provisions the cloud instances has to offer that as a call.
+
+## 3. Terms
 
 - **Work item**: one request moving toward production. It has a submitter, a role and a history.
 - **Pipeline**: the project's ordered list of stages, kept as files in the repository.
@@ -41,7 +62,7 @@ All three roles use Sova's own screens and see results there.
 - **Trial**: a step or a whole run executed again from recorded checkpoints, in isolation, usually
   with one harness element changed. A trial never lands anything.
 
-## 3. The design rule that keeps this mostly an extension
+## 4. The design rule that keeps this mostly an extension
 
 **Every agent step starts a fresh chat from an input bundle of files.** A step never continues
 someone else's conversation.
@@ -49,7 +70,8 @@ someone else's conversation.
 This one rule gives the checkpoints for free. The boundary between two steps is a set of files plus a
 commit, so the inputs are known exactly, and retrying a step means starting a new chat on the same
 bundle. It also avoids the parts of Sova an extension cannot reach: it needs no rewinding or
-regenerating of a chat, and no speaking as the user.
+regenerating of a chat, no speaking as the user, and no forking, which Sova refuses for a session on
+a remote target.
 
 A step's input bundle holds:
 
@@ -61,9 +83,9 @@ A step's input bundle holds:
   files at that commit, plus Sova's version.
 
 A step's output record holds: its verdict, the commit it produced, its report, the ids of the chats
-it ran, their cost and time by model, and its log.
+it ran, their cost and time by model, and its log. Bundles and records live on the shared disk.
 
-## 4. Stages
+## 5. Stages
 
 Each project declares its own; this is the default shape.
 
@@ -98,7 +120,7 @@ Every failure is classified, because the class decides who hears about it:
 
 The third row is the product: it turns each stalled item into a specific, replayable harness defect.
 
-## 5. What the harness developer gets
+## 6. What the harness developer gets
 
 - **Run explorer.** Every work item as a timeline of steps. Each step shows its inputs, outputs,
   verdict, cost, time and the chats it ran.
@@ -115,11 +137,11 @@ The third row is the product: it turns each stalled item into a specific, replay
 
 In a trial the land, release and deploy steps run as dry runs or are skipped.
 
-## 6. What is already possible as an extension
+## 7. What is already possible as an extension
 
 Verified against the table of closed doors in `server/extension-doors.ts` and the catalogue in
 `shared/commands/`. An extension's key opens every route the operator's token opens except the ones
-that table lists.
+that table lists and the approvals that need a person's own click (`server/page-only.ts`).
 
 | Need | How |
 | --- | --- |
@@ -131,185 +153,155 @@ that table lists.
 | Read every chat | `"reads": ["chats"]`, with a folder of its own in each chat home |
 | Ask a person | Its own transcript card types, which it raises and whose answers it reads |
 | Cost and time | `chat.usage`, per chat and per helper, by model |
-| Running copies | The instance verbs `create`, `up`, `test` and `down` are not in the door table |
 | Read the merge queue | `merge.status`, `merge.logs`, `merge.live`, `merge.events` |
-| Show things | Its page at `#/ext/<id>`, a home card, row chips, a session menu entry, reply chips |
+| Show things | Its page at `#/ext/<id>` and a home card, on each person's own Sova |
 | Let an agent trigger it | An MCP server the project declares in `.mcp.json`, approved once |
 | Persona tools | A project profile that removes Shell and Edit files for steering chats |
 
-The merge queue's own feedback loop also works unchanged for a chat the extension started: a failed
-check goes back to that chat as a request.
+Two things already work in this deployment without any change:
 
-## 7. Sova limitations that need to change
+- **A person can land from their own Sova.** A click on Land in a local Sova is proven to the master
+  and passes there (`server/mesh/click-proof.ts`). The same holds for a merge queue decision.
+- **The merge queue's feedback loop reaches chats the extension started.** A failed check goes back
+  to that chat as a request, as for any chat.
 
-Ordered by how much of the goal each one blocks. "Workaround" is what the extension can do today
-without the change.
+## 8. Sova limitations
 
-### Blocks reaching production unattended
+### 8.1 One optional mechanism covers the safety limits
 
-**L1. An extension cannot land a branch.**
-Every merge verb that changes anything, and every write under `/api/merge-queue`, is refused for a
-key: "Only the user lands a branch or answers the merge queue."
-*Change:* a **pipeline grant**. The operator approves, with their own click on Sova's page, that a
-named extension may queue branches for a named project, limited to branches owned by chats that
-extension started, at a commit the chat marked done. The grant is pinned to a fingerprint of the
-pipeline's files, and a changed pipeline pauses it until approved again. Sova already has both
-halves of this pattern: schedule approvals are pinned to what was shown, and an extension can be
-allowed to link computers without asking (`EXTENSION_OPENINGS`, `§mesh.lan/proposal-trust`).
-*Workaround:* none that keeps the flow unattended. The pipeline stops at "ready" and a person clicks
-Land.
+Most of what blocks the goal is a deliberate refusal: Sova will not let an extension act as the
+person. For a private deployment the smallest change is to let the operator switch named refusals off
+for one named extension, and to leave everything else as it is.
 
-**L2. An extension cannot release or deploy.**
-Every changing `release.*` and `deploy.*` verb is refused: "That is the operator's to do."
-*Change:* the same grant, with separate scopes for starting a release, publishing it, and deploying
-to named targets. Publish cannot be undone, so it should be its own scope.
-*Workaround:* a person clicks.
+**Extension grants.**
 
-**L3. A merge queue decision can only be answered by the user.**
-When the queue stops for a decision, `merge.answer` is closed to a key.
-*Change:* none proposed. A decision is exactly what should reach a person. The pipeline needs only to
-route it to the right role, which needs L11.
+- An extension's description file (the file that already holds `"reads": ["chats"]`) gains an
+  optional `grants` list of names.
+- It is covered by the approval Sova already has. A changed description makes the extension read
+  Changed until the operator approves it again on the master's Settings → Extensions.
+- An extension that declares no grants behaves exactly as today, so Sova's rule that nothing moves
+  when no extension asks for it still holds.
+- The check is made in three places, each of which already asks "is this an extension?":
+  `extensionDoorRefusal` (the door table), `yourClickRefusal` and `pageOnlyRefusal` (the click-only
+  approvals), and `extensionFrameRefusal` (frames into a chat). Each door or approval names the
+  grant that opens it.
+- Each rule in this area has a test (`server/extension-doors.test.ts` and its neighbours), and the
+  tests change with it.
 
-### Blocks the team-based implementation step
-
-**L4. An extension cannot start a project's coding chat with a worktree.**
-`project.coding.start` sits under the overseer routes, which are closed as a group. Building from an
-approved spec draft (`draft-specs/:sid/build`) is closed too.
-*Change:* let a key start a coding chat in a project with a tracked worktree, either by moving that
-route out from under the overseer door or by adding a worktree option to `session.create`.
-*Workaround:* create the chat in the project folder and ask it, in the brief, to make its own
-worktree with its `worktree` tool. This depends on the agent doing as asked.
-
-**L5. An extension cannot start a playbook run.**
-A playbook's description (`playbook.json`) is the best fit for a team step: it declares the teams,
-each member's models in order, the steps and the stop points, and `playbook.run.edit` already lets
-anyone set a member's model and effort. But Start is one of the approvals that pass only on the
-person's own click in Sova's page (`yourClickRefusal` in `server/playbook-runs/routes.ts`,
-`§app.access/your-click`), and it has no catalogue command.
-*Change:* allow Start under the grant in L1, for playbooks the grant names. There is a precedent: a
-schedule the person approved already starts its playbook with no click.
-*Workaround:* a Delegate-mode chat forms its own teams. The pipeline then cannot set each member's
-model, which weakens the model and effort trials.
-
-**L6. An extension's message is never an instruction from the chat's principal.**
-`session.send` is the only way a key speaks, and it arrives marked as another party. A key cannot
-answer a chat's dialog or an alignment question, steer, rewind or regenerate. An unattended chat
-that opens any dialog stalls.
-*Change:* for a chat an extension started under a grant, let that extension answer the dialog kinds
-the grant lists. It would still never count as the user's word for landing.
-*Workaround:* profiles with alignment off and a sandbox state that asks nothing; watch
-`attention.changed` and hand a stalled chat to a person.
-
-### Blocks faithful trials
-
-**L7. The exact model input of a turn is not readable.**
-`session.context.view` gives each part of the context with an estimated size, `session.tools.get`
-gives the tools as they are now, and `session.context.file` gives a context file's text. I found no
-read that returns the system prompt and tool definitions exactly as a past turn sent them, or which
-Sova version a chat was running then. A chat keeps running older code until it reloads, so the
-server's version is not the chat's. *I did not find such a read; confirm before building on this.*
-*Change:* a snapshot read: for a chat and a turn, the exact prompt, tool definitions, model, effort,
-modes and Sova version, or a hash with a way to fetch the text.
-*Workaround:* record what is readable at step start and accept that Sova-level changes between
-original and trial are invisible.
-
-**L8. A dry run of the landing checks is closed.**
-`merge.try` and the dry-run routes change nothing on the target, but they are merge verbs, so the
-door table closes them.
-*Change:* open `merge.try` and stop-try to a key.
-*Workaround:* the extension runs the checks from `.sova/project.json` itself. That is a second
-implementation of the queue's rules, reruns and flaky handling, and it will drift.
-
-**L9. A trial chat is an ordinary chat.**
-It appears in the lists and in Needs you, raises notifications, and a branch it makes gets a Land
-row.
-*Change:* a class of chat owned by an extension, kept out of the lists unless asked for and never
-offered Land, as the merge queue's own chats are (`§app.merge-queue/chats`).
-*Workaround:* tag, group and archive them; run trials on a detached commit so no branch appears.
-
-**L10. A chat can only be forked into its own folder.**
-`session.fork` opens the fork in the source chat's folder and refuses while helpers are working.
-*Change:* a folder option on fork.
-*Workaround:* the design rule in section 3 makes this unnecessary for step retries. It matters only
-for retrying from the middle of a step.
-
-### Limits visibility
-
-**L11. The event stream stops at the chat.**
-`/ws/events` has no events for a merge queue entry or run, a branch marked done, a release step, or
-a helper starting and finishing.
-*Change:* add those names. The stream's rule is additions only.
-*Workaround:* poll `merge.events`, the session list and the insights reads.
-
-**L12. An extension has five places on Sova's screens.**
-They are: under a reply, a session row's chips, a home card, a list declaration and the session
-menu (`SCREEN_PLACES`, `MENU_PLACES`). There is no place on the project page, the session's side
-pane or the merge queue screen.
-*Change:* a project-page tab place and a session-pane section place, under the existing rule that
-extension content is data Sova draws or a walled frame.
-*Workaround:* the board and the run explorer live on the extension's own page, and a chat shows its
-work item as a card.
-
-**L13. A project's own minor mode cannot be named when a chat is started.**
-A project can define modes in `.sova/minor-modes/`, but profiles and `session.configure` name only
-the built-in ones (`agents/modes/overview.md`). So the pipeline cannot start a steering chat in a
-"product manager" mode.
-*Change:* let a project profile name a project mode.
-*Workaround:* put the persona's instructions in a skill or in the first message.
-
-**L14. Sova has no roles.**
-It is built for one local user. A product manager in a chat sees tool calls and diffs like anyone
-else. The existing recording extension identifies who typed what; Sova itself draws no role-specific
-view.
-*Change:* none needed for the goal as stated, since "does not need to look" is not "must not see".
-A plain view of an ordinary chat, like the one outsiders get in a gathering session, would be a
-separate feature.
-
-### Not limitations
-
-- Marking a branch done is the owning chat's act only. The pipeline asks the chat to do it, and the
-  chat should be the one to judge it.
-- Yours profiles and Sova's settings are closed to a key, but project profiles are files in the
-  repository, which is where a pipeline's profiles belong.
-- Changing Sova's own harness (its mode texts and system prompt) per trial is impossible in one
-  server by design. A trial of those needs a second Sova, as the A/B cycle playbook already does.
-  The first version should limit variants to models, efforts and the project's own files.
-
-## 8. Order of work
-
-| Phase | Delivers | Needs from Sova |
+| Grant | Opens | Solves |
 | --- | --- | --- |
-| 1 | Engine, pipeline files, checkpoints, command and agent steps, the run explorer. Work stops at "ready"; a person clicks Land. | Nothing |
-| 2 | Retry step and replay run on file and model variants, compare, cost | Nothing; better with L7 and L9 |
-| 3 | Specify and route stages, questions by role, the harness inbox | Nothing; better with L13 |
-| 4 | Team implementation with per-member models | L4, L5, L6 |
-| 5 | Unattended landing, release and deploy | L1, L2 |
-| 6 | Faithful landing trials, live status in Sova's screens | L8, L11, L12 |
+| `land` | `merge.add`, and cancelling its own entries | L1 |
+| `merge-try` | `merge.try` and stop-try | L7 |
+| `release` | Starting and continuing a release | L2 |
+| `release-publish` | Publish, which cannot be undone | L2 |
+| `deploy` | `deploy.plan`, `deploy.run`, `deploy.rollback` | L2 |
+| `coding-start` | Starting a project coding chat with a worktree | L3 |
+| `playbook-start` | Start on a playbook run's card | L4 |
+| `dialogs` | Answering a chat's dialog | L5 |
 
-Phases 1 to 3 are extension work alone and already serve the harness developer. The grant in L1 is
-the single change the rest of the goal waits on, so it is worth raising with Sova's owner first.
+In the fork the grants can be unscoped. An upstream version would want each grant limited to chats
+the extension started and pinned to the pipeline's files, as schedule approvals are pinned to what
+was shown.
 
-Two ways to get the changes:
+### 8.2 The limits those grants remove
 
-- **Upstream.** Sova's contributing guide asks that behaviour changes start as an issue and prefers
-  changes that make Sova extensible. Every item in section 7 is an addition to the extension
-  contract. They group into three proposals: grants (L1, L2, L5, L6), driving chats (L4, L10, L13),
-  and observing (L7, L8, L9, L11, L12).
-- **In a fork.** `server/extension-doors.ts` says a door reopens by removing its row, with
-  `server/extension-doors.test.ts` changed in the same commit. That opens the door to every installed
-  extension, with no grant and no pin, so it suits a private deployment and not a proposal.
+**L1. An extension cannot land a branch.** Every merge verb that changes anything is refused for a
+key, in the door table and again as a click-only approval. Without the grant the pipeline stops at
+"ready" and a person clicks Land.
 
-## 9. Open questions
+**L2. An extension cannot release or deploy.** Every changing `release.*` and `deploy.*` verb is
+refused: "That is the operator's to do." Without the grant a person clicks.
 
-1. **Where does the engine run?** This plan assumes the recording extension gives each person a Sova
-   in the cloud and that the pipeline's program runs beside it. If several people share one Sova,
-   the grant in L1 needs to say whose click approves it.
-2. **Who may approve a grant?** The harness developer is the natural owner. Sova knows only "the
-   operator".
+**L3. An extension cannot start a project's coding chat with a worktree.** `project.coding.start`
+sits under the overseer routes, which are closed as a group. Without the grant the extension creates
+a plain chat and asks it, in the brief, to make its own worktree.
+
+**L4. An extension cannot start a playbook run.** A playbook's description is the best fit for a
+team step: it declares the teams, each member's models in order, the steps and the stop points, and
+`playbook.run.edit` already lets anyone set a member's model and effort. But Start passes only on a
+person's click at the master's own page. It is not among the clicks a linked computer can prove, so
+today nobody can press it from their local Sova either. Without the grant the pipeline uses a
+Delegate-mode chat that forms its own teams, and cannot set each member's model.
+
+**L5. An extension cannot answer a chat's dialog.** An unattended chat that opens one stalls.
+Without the grant the pipeline uses profiles with alignment off and a sandbox state that asks
+nothing, watches `attention.changed`, and hands a stalled chat to a person.
+
+**L6. An extension's message is never the person's word.** `session.send` arrives marked as another
+party. No grant is proposed: the design rule in section 4 never needs to speak as the person.
+
+**L7. A dry run of the landing checks is closed.** `merge.try` changes nothing on the target but is
+a merge verb. Without the grant the extension runs the checks from `.sova/project.json` itself,
+which is a second implementation of the queue's rules and will drift.
+
+### 8.3 Missing features, none needed to start
+
+Each has a workaround, so none belongs in the first fork change.
+
+**L8. The exact model input of a turn is not readable.** `session.context.view` gives each part of
+the context with an estimated size, `session.tools.get` the tools as they are now, and
+`session.context.file` a context file's text. I found no read that returns the system prompt and tool
+definitions exactly as a past turn sent them, or which Sova version a chat was running then. *I did
+not prove there is none.* Workaround: record what is readable at step start, plus the server's
+version.
+
+**L9. A trial chat is an ordinary chat.** It appears in the lists and in Needs you, and a branch it
+makes gets a Land row. Workaround: tag, group and archive them, and run trials on a detached commit.
+
+**L10. The event stream stops at the chat.** `/ws/events` has no events for a merge queue entry, a
+branch marked done, a release step or a helper. Workaround: poll `merge.events` and the session
+list.
+
+**L11. Extension screens belong to their own host.** Row chips and session menu entries are never
+shown for a session on another host (`§app.extensions/row-chips`, `§app.extensions/session-menu`).
+In this deployment every working session is on another host, so those two places are unusable. I did
+not verify whether reply chips and an extension's own card views cross the mesh; cards Sova draws
+from data should. Workaround: status lives on the extension's page and in data cards raised on the
+master.
+
+**L12. A project's own minor mode cannot be named when a chat is started.** Profiles and
+`session.configure` name only the built-in modes (`agents/modes/overview.md`). Workaround: put a
+persona's instructions in a skill or the first message.
+
+**L13. No place for an extension on the project page or the session pane.** The places are: under a
+reply, a session row, a home card, a list declaration and the session menu. Workaround: the
+extension's page.
+
+### 8.4 Not limitations
+
+- Marking a branch done is the owning chat's act only. The pipeline asks the chat to do it.
+- Sova's settings are closed to a key, but project profiles are files in the repository, which is
+  where a pipeline's profiles belong.
+- Changing Sova's own harness (its mode texts and system prompt) per trial is impossible in one
+  server by design. The first version limits variants to models, efforts and the project's own files.
+
+## 9. Order of work
+
+| Phase | Delivers | Needs from the fork |
+| --- | --- | --- |
+| 1 | Engine on the master, pipeline files, checkpoints on the shared disk, command and agent steps, the run explorer. Work stops at "ready"; a person clicks Land from their own Sova. | Nothing |
+| 2 | Retry step and replay run on file and model variants, compare, cost | Nothing |
+| 3 | Specify and route stages, questions by role, the harness inbox | Nothing |
+| 4 | The grants mechanism, with `coding-start`, `playbook-start` and `dialogs`: team implementation with per-member models | Section 8.1 |
+| 5 | `land`, `release`, `deploy`: unattended to production | Grants only, already built |
+| 6 | `merge-try`: faithful landing trials | Grants only |
+
+Phases 1 to 3 change nothing in Sova and already serve the harness developer. The fork carries one
+change, the grants mechanism, and each later phase only adds a name to an extension's list.
+
+If these are ever offered upstream: Sova's contributing guide asks that behaviour changes start as
+an issue and prefers changes that make Sova extensible. The grants mechanism is one such change.
+
+## 10. Open questions
+
+1. **How are tools proxied to the cloud instances?** If through Sova's remote targets, a session
+   there cannot be forked, which section 4 already avoids. If through the existing extension, the
+   pipeline needs its call for "a fresh workspace at this commit".
+2. **Where do the merge queue's checks run?** The queue runs them in a merge copy beside the project
+   on the master. If the project's checks need the cloud resources, that has to work from there.
 3. **How close is close enough?** The route stage decides whether a product manager's request can
    run unattended. That threshold is a product decision and should start strict.
-4. **Sandbox.** I did not check which sandbox state a chat started by a key gets, or whether a
-   sandboxed chat can reach a scratch checkout the extension made.
-5. **Approvals in trial copies.** A changed project mode with tools, or a changed `.mcp.json`, waits
-   for a click before a chat may use it. A variant that edits either will stall an automated trial
-   until someone approves it. I did not verify how this behaves in a linked worktree.
+4. **Approvals in trial copies.** A changed project mode with tools, or a changed `.mcp.json`, waits
+   for a click before a chat may use it. A variant that edits either will stall an automated trial.
+   I did not verify how this behaves in a linked worktree.
+5. **Sandbox.** I did not check which sandbox state a chat started by a key gets.
